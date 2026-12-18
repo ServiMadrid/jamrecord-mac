@@ -1,0 +1,245 @@
+# JamRECORD para Mac: cambia el arranque de la app ya publicada (compilada por Txamo),
+# la vuelve a empaquetar, la prueba en un Mac de GitHub y deja el resultado en "Releases".
+# Este fichero no contiene contrasenas ni datos del servidor.
+name: JamRECORD para Mac
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  mac:
+    name: Montar y probar
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: Preparar
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/jr-arranque.c" <<'FIN_C'
+          /* JamRECORD para Mac - JAMRECORD-Arranque.c
+             Ejecutable principal de JamRECORD.app (Contents/MacOS/JamRECORD). Solo abre el lanzador
+             Contents/Resources/JAMRECORD-Launcher.sh con /bin/bash.
+             Motivo: si el ejecutable principal es un script, macOS puede abrirlo con Rosetta (como si el Mac
+             fuera Intel) y el lanzador no encontraba el PowerShell incluido. Un binario arm64 lo evita. */
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <string.h>
+          #include <limits.h>
+          #include <stdint.h>
+          #include <unistd.h>
+          #ifdef __APPLE__
+          #include <mach-o/dyld.h>
+          static int ruta(char *b, uint32_t n) { return _NSGetExecutablePath(b, &n); }
+          #else
+          static int ruta(char *b, uint32_t n) { ssize_t k = readlink("/proc/self/exe", b, n - 1); if (k < 0) return 1; b[k] = 0; return 0; }
+          #endif
+
+          int main(int argc, char **argv) {
+            static char p[PATH_MAX * 4], r[PATH_MAX], s[PATH_MAX + 64];
+            if (ruta(p, sizeof p) != 0 || !realpath(p, r)) return 1;
+            for (int i = 0; i < 2; i++) { char *c = strrchr(r, '/'); if (!c) return 1; *c = 0; }
+            snprintf(s, sizeof s, "%s/Resources/JAMRECORD-Launcher.sh", r);
+            char **nv = calloc((size_t)argc + 3, sizeof *nv);
+            if (!nv) return 1;
+            nv[0] = "/bin/bash"; nv[1] = s;
+            for (int i = 1; i < argc; i++) nv[i + 1] = argv[i];
+            execv("/bin/bash", nv);
+            perror("JamRECORD");
+            return 1;
+          }
+          FIN_C
+          cat > "$RUNNER_TEMP/jr-parche.py" <<'FIN_PY'
+          import sys
+          def cambia(t, a, b):
+              if t.count(a) != 1: sys.exit("PARCHE: ancla no encontrada o repetida: " + a[:70])
+              return t.replace(a, b)
+          raiz = sys.argv[1]
+          p = raiz + "/bridge/JAMRECORD-Launcher.sh"
+          t = open(p, encoding="utf-8").read()
+          t = cambia(t, "# Es el ejecutable principal de JamRECORD.app (Contents/MacOS/JamRECORD).",
+            "# Va en Contents/Resources; lo abre el ejecutable principal de la app (JAMRECORD-Arranque.c).")
+          t = cambia(t, '''case "$(uname -m)" in
+            arm64) CANDS="$RES/pwsh-arm64/pwsh $RES/pwsh-x64/pwsh" ;;
+            *)     CANDS="$RES/pwsh-x64/pwsh" ;;
+          esac
+          for c in $CANDS; do''', '''# - se mira el chip de verdad: con Rosetta, "uname -m" dice x86_64 aunque el Mac sea Apple Silicon
+          # - lista con comillas: la ruta puede llevar espacios (p. ej. /Volumes/JamRECORD 3.2.8/ o "JamRECORD 2.app")
+          if [ "$(uname -m)" = "arm64" ] || [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ]; then
+            CANDS=("$RES/pwsh-arm64/pwsh" "$RES/pwsh-x64/pwsh")
+          else
+            CANDS=("$RES/pwsh-x64/pwsh")
+          fi
+          for c in "${CANDS[@]}"; do''')
+          open(p, "w", encoding="utf-8", newline="\n").write(t)
+          p = raiz + "/COMPILAR-TODO-MAC.command"
+          t = open(p, encoding="utf-8").read()
+          t = cambia(t, 'for n in JamRECORD-Bridge.ps1 JAMRECORD-Launcher.sh ', 'for n in JamRECORD-Bridge.ps1 JAMRECORD-Launcher.sh JAMRECORD-Arranque.c ')
+          t = cambia(t, '''# lanzador (es el ejecutable de la app), Bridge y textos
+          cp "$BRG/JAMRECORD-Launcher.sh" "$APP/Contents/MacOS/JamRECORD"; chmod +x "$APP/Contents/MacOS/JamRECORD"
+          ''', '''# ejecutable de la app (programa minimo que abre el lanzador sin Rosetta), lanzador, Bridge y textos
+          clang -arch "$BUILD_ARCH" -mmacosx-version-min=11.0 -O2 -o "$APP/Contents/MacOS/JamRECORD" "$BRG/JAMRECORD-Arranque.c" || fail "No se pudo compilar JAMRECORD-Arranque.c"
+          cp "$BRG/JAMRECORD-Launcher.sh" "$RESD/JAMRECORD-Launcher.sh"; chmod +x "$RESD/JAMRECORD-Launcher.sh"
+          ''')
+          open(p, "w", encoding="utf-8", newline="\n").write(t)
+          print("Fuentes parcheadas.")
+          FIN_PY
+      - name: Montar y probar
+        shell: bash
+        run: |
+          set -euo pipefail
+          T="$RUNNER_TEMP/jr"; mkdir -p "$T/salida" "$T/falso"; cd "$T"
+          INF="$T/salida/INFORME.txt"
+          APPS="/Applications/JamRECORD.app"
+          URL="http://127.0.0.1:22101"
+          MAL=0
+          di() { echo "$*" | tee -a "$INF"; }
+          ok() { di "  OK     $*"; }
+          mal() { di "  FALLO  $*"; MAL=1; }
+          trap 'di "  PARADO en la linea $LINENO"' ERR
+          di "INFORME JamRECORD para Mac"
+          di "Equipo: macOS $(sw_vers -productVersion), $(uname -m), $(sysctl -n machdep.cpu.brand_string)"
+
+          di ""; di "1) Descarga de los archivos publicados"
+          D="https://jamrecord.duckdns.org/descargas"
+          curl -fL --retry 5 --retry-delay 5 -sS -o viejo.dmg "$D/JAMRECORD-Mac-3_2_8-arm64.dmg"
+          curl -fL --retry 5 --retry-delay 5 -sS -o viejo.zip "$D/Jamulus-JAMRECORD-fuentes-mac-3.2.8.zip"
+          H1="$(shasum -a 256 viejo.dmg | cut -d' ' -f1)"; H2="$(shasum -a 256 viejo.zip | cut -d' ' -f1)"
+          case "$H1" in 08de2c32*956c2e) ok "instalador original de Txamo ($H1)" ;; *) mal "el .dmg publicado no es el esperado: $H1"; exit 1 ;; esac
+          case "$H2" in 136b4ac4*e7829) ok "fuentes originales ($H2)" ;; *) mal "el ZIP de fuentes no es el esperado: $H2"; exit 1 ;; esac
+
+          # el PowerShell del propio equipo de GitHub taparia el error: se aparta
+          for p in "$(command -v pwsh || true)" /usr/local/bin/pwsh /opt/homebrew/bin/pwsh; do
+            if [ -n "$p" ] && [ -e "$p" ]; then sudo mv "$p" "$p.apartado"; fi
+          done
+          hash -r
+          if command -v pwsh >/dev/null 2>&1; then mal "sigue habiendo otro PowerShell en el equipo"; exit 1; fi
+          if ! arch -x86_64 /usr/bin/true 2>/dev/null; then sudo softwareupdate --install-rosetta --agree-to-license >/dev/null 2>&1 || true; fi
+          ROS=0; arch -x86_64 /usr/bin/true 2>/dev/null && ROS=1
+          di "  Rosetta disponible: $ROS"
+
+          # en las pruebas directas, los avisos en pantalla se escriben en un fichero
+          cat > falso/osascript <<'F'
+          #!/bin/bash
+          echo "$*" >> "$JR_AVISOS"
+          F
+          chmod +x falso/osascript
+          export JR_AVISOS="$T/avisos.txt"
+
+          salud() { curl -s -m 2 "$URL/health" 2>/dev/null || true; }
+          parar() {
+            curl -s -m 3 -X POST -H "Content-Type: application/json" -d "{}" "$URL/shutdown" >/dev/null 2>&1 || true
+            sleep 1
+            pkill -x Jamulus 2>/dev/null || true
+            pkill -f JamRECORD-Bridge.ps1 2>/dev/null || true
+            pkill -x osascript 2>/dev/null || true
+            for _ in $(seq 1 20); do [ -z "$(salud)" ] && break; sleep 0.5; done
+            : > "$JR_AVISOS"
+          }
+          # $1 = app; el Bridge en marcha tiene que ser el de esa app, con su PowerShell
+          propio() {
+            local l
+            [ -n "$(salud)" ] || return 1
+            l="$(ps -axww -o command= || true)"
+            case "$l" in *"$1/Contents/Resources/pwsh-arm64/pwsh "*"$1/Contents/Resources/JamRECORD-Bridge.ps1"*) return 0 ;; esac
+            return 1
+          }
+          directo() { PATH="$T/falso:$PATH" "$@" -BridgeOnly >/dev/null 2>&1 </dev/null || true; }
+          abrir() { # $1 = app: como el doble clic; espera al Bridge
+            open -n "$1" --args -BridgeOnly || true
+            for _ in $(seq 1 45); do [ -n "$(salud)" ] && return 0; sleep 1; done
+            return 0
+          }
+          aviso() { if [ -s "$JR_AVISOS" ]; then grep -oE 'dialog "[^"]*"' "$JR_AVISOS" | head -1; else echo "(sin aviso)"; fi; }
+
+          di ""; di "2) Reproducir el error con la version ACTUAL (aqui lo normal es que falle)"
+          hdiutil attach viejo.dmg -nobrowse -readonly >/dev/null
+          VOL="/Volumes/JamRECORD 3.2.8"
+          [ -d "$VOL/JamRECORD.app" ] || { mal "no se pudo abrir el .dmg"; exit 1; }
+          sudo rm -rf "$APPS"; ditto "$VOL/JamRECORD.app" "$APPS"
+          # primer arranque de PowerShell (el mas lento), fuera de las pruebas
+          "$APPS/Contents/Resources/pwsh-arm64/pwsh" -NoProfile -NonInteractive -Command '1' >/dev/null 2>&1 || true
+          control() { if propio "$2"; then di "  funciona: $1"; else di "  falla:    $1 -> $(aviso)"; fi; }
+          parar; directo /bin/bash "$APPS/Contents/MacOS/JamRECORD"; control "desde Aplicaciones" "$APPS"
+          parar; directo /bin/bash "$VOL/JamRECORD.app/Contents/MacOS/JamRECORD"; control "desde la ventana del instalador (ruta con espacios)" "$VOL/JamRECORD.app"
+          if [ "$ROS" = 1 ]; then
+            parar; directo arch -x86_64 /bin/bash "$APPS/Contents/MacOS/JamRECORD"; control "desde Aplicaciones, abierta con Rosetta" "$APPS"
+          fi
+          parar; abrir "$APPS"; control "desde Aplicaciones, con doble clic" "$APPS"
+          parar
+          # sonda: con que arquitectura abre macOS una app cuyo ejecutable es un script
+          mkdir -p "$T/Sonda.app/Contents/MacOS"
+          sed 's/com\.jamrecord\.app/com.jamrecord.sonda/' "$APPS/Contents/Info.plist" > "$T/Sonda.app/Contents/Info.plist"
+          printf '#!/bin/bash\nuname -m > "%s/sonda.txt"\n' "$T" > "$T/Sonda.app/Contents/MacOS/JamRECORD"
+          chmod +x "$T/Sonda.app/Contents/MacOS/JamRECORD"; codesign --force --sign - "$T/Sonda.app" >/dev/null 2>&1 || true
+          open -n "$T/Sonda.app" || true
+          for _ in $(seq 1 15); do [ -s "$T/sonda.txt" ] && break; sleep 1; done
+          di "  Al hacer doble clic, macOS abre el lanzador antiguo como: $(cat "$T/sonda.txt" 2>/dev/null || echo 'no se abrio')"
+
+          di ""; di "3) Montar la version corregida"
+          mkdir fuentes nuevo dmg
+          unzip -q viejo.zip -d fuentes
+          F="$T/fuentes/Jamulus-JAMRECORD-fuentes-mac"
+          if cmp -s "$F/bridge/JAMRECORD-Launcher.sh" "$APPS/Contents/MacOS/JamRECORD"; then ok "el lanzador de la app es el mismo que el de las fuentes"; else mal "el lanzador de la app no coincide con el de las fuentes"; exit 1; fi
+          cp "$T/../jr-arranque.c" "$F/bridge/JAMRECORD-Arranque.c"
+          python3 "$T/../jr-parche.py" "$F"
+          /bin/bash -n "$F/bridge/JAMRECORD-Launcher.sh"; /bin/bash -n "$F/COMPILAR-TODO-MAC.command"
+          A="$T/nuevo/JamRECORD.app"; ditto "$VOL/JamRECORD.app" "$A"
+          rm -f "$A/Contents/MacOS/JamRECORD"
+          clang -arch arm64 -mmacosx-version-min=11.0 -O2 -Wall -o "$A/Contents/MacOS/JamRECORD" "$F/bridge/JAMRECORD-Arranque.c"
+          cp "$F/bridge/JAMRECORD-Launcher.sh" "$A/Contents/Resources/JAMRECORD-Launcher.sh"
+          chmod +x "$A/Contents/MacOS/JamRECORD" "$A/Contents/Resources/JAMRECORD-Launcher.sh"
+          codesign --force --sign - "$A" 2>&1 | tail -1
+          if codesign --verify --strict "$A"; then ok "firma correcta (ad hoc, como hasta ahora)"; else mal "firma"; fi
+          huellas() { ( cd "$1" && find . -type f ! -path './Contents/_CodeSignature/*' ! -path './Contents/MacOS/JamRECORD' ! -path './Contents/Resources/JAMRECORD-Launcher.sh' -print0 | sort -z | xargs -0 shasum -a 256; find . -type l | sort ); }
+          huellas "$VOL/JamRECORD.app" > h1.txt; huellas "$A" > h2.txt
+          if cmp -s h1.txt h2.txt; then ok "el resto de la app es identico al de Txamo ($(wc -l < h1.txt | tr -d ' ') archivos: Jamulus, PowerShell, Bridge)"; else mal "hay otros archivos distintos"; diff h1.txt h2.txt | head -20 | tee -a "$INF"; fi
+          ditto "$A" dmg/JamRECORD.app; ln -s /Applications dmg/Applications; cp "$VOL/LEEME-MAC.txt" dmg/
+          hdiutil detach "$VOL" >/dev/null || hdiutil detach "$VOL" -force >/dev/null
+          DMG="$T/salida/JAMRECORD-Mac-3_2_8-arm64.dmg"
+          hdiutil create -volname "JamRECORD 3.2.8" -srcfolder dmg -ov -format UDZO "$DMG" >/dev/null 2>&1 || { sleep 5; hdiutil create -volname "JamRECORD 3.2.8" -srcfolder dmg -ov -format UDZO "$DMG" >/dev/null; }
+          ok "instalador creado"
+          ( cd fuentes && zip -qr "$T/salida/Jamulus-JAMRECORD-fuentes-mac-3.2.8.zip" . -x '*.DS_Store' )
+          ok "ZIP de fuentes creado"
+
+          di ""; di "4) Probar el instalador NUEVO (todo tiene que ir bien)"
+          hdiutil attach "$DMG" -nobrowse -readonly >/dev/null
+          rm -rf "$APPS"; ditto "$VOL/JamRECORD.app" "$APPS"
+          DOS="/Applications/JamRECORD 2.app"; rm -rf "$DOS"; ditto "$VOL/JamRECORD.app" "$DOS"
+          prueba() { if propio "$2"; then ok "$1"; else mal "$1 -> $(aviso)"; tail -5 "$HOME/Library/Application Support/JamRECORD Bridge/bridge-stdout.log" 2>/dev/null | tee -a "$INF" || true; fi; }
+          parar; abrir "$APPS"; prueba "desde Aplicaciones, con doble clic" "$APPS"
+          parar; abrir "$VOL/JamRECORD.app"; prueba "desde la ventana del instalador, con doble clic" "$VOL/JamRECORD.app"
+          parar; abrir "$DOS"; prueba "con el nombre JamRECORD 2, con doble clic" "$DOS"
+          if [ "$ROS" = 1 ]; then
+            parar; directo arch -x86_64 /bin/bash "$APPS/Contents/Resources/JAMRECORD-Launcher.sh"; prueba "lanzador forzado con Rosetta" "$APPS"
+          fi
+          parar; open -n "$APPS" || true
+          for _ in $(seq 1 45); do pgrep -x Jamulus >/dev/null 2>&1 && break; sleep 1; done
+          sleep 5
+          if pgrep -x Jamulus >/dev/null 2>&1 && propio "$APPS"; then ok "arranque completo: Bridge y Jamulus en marcha"; else di "  AVISO  Jamulus no se ha quedado abierto (este equipo no tiene tarjeta de sonido; probar en un Mac real)"; fi
+          parar
+          rm -rf "$DOS"
+          hdiutil detach "$VOL" >/dev/null 2>&1 || hdiutil detach "$VOL" -force >/dev/null 2>&1 || true
+
+          di ""; di "5) Huellas SHA-256"
+          ( cd "$T/salida" && shasum -a 256 ./*.dmg ./*.zip ) | tee -a "$INF"
+          di ""
+          if [ "$MAL" = 0 ]; then di "RESULTADO: TODO CORRECTO"; else di "RESULTADO: HAY FALLOS"; exit 1; fi
+      - name: Mostrar el informe
+        if: always()
+        shell: bash
+        run: |
+          { echo '```'; cat "$RUNNER_TEMP/jr/salida/INFORME.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Publicar en Releases
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ESTADO: ${{ job.status }}
+        run: |
+          cd "$RUNNER_TEMP/jr/salida"
+          TITULO="JamRECORD para Mac 3.2.8 - prueba ${GITHUB_RUN_NUMBER}"
+          if [ "$ESTADO" != "success" ]; then TITULO="$TITULO (CON FALLOS, no usar)"; fi
+          gh release create "prueba-${GITHUB_RUN_NUMBER}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$TITULO" --notes-file INFORME.txt --prerelease ./*
