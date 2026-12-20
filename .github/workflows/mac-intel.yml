@@ -1,0 +1,143 @@
+# JamRECORD para Mac con procesador Intel, 3.2.9. Parte de las fuentes y las pruebas ya publicadas en este mismo
+# repositorio (Releases, mac-3.2.9-2), compila en un Mac Intel de GitHub, prueba el instalador en macOS 15 y
+# macOS 26 y deja el resultado en "Releases" (mac-intel-3.2.9-N).
+# Este fichero no contiene contrasenas ni datos del servidor.
+name: JamRECORD para Mac Intel
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/mac-intel.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: mac-intel
+  cancel-in-progress: false
+jobs:
+  compilar:
+    name: Compilar y probar (macOS 15 Intel)
+    runs-on: macos-15-intel
+    timeout-minutes: 150
+    steps:
+      - name: Bajar las fuentes 3.2.9 y prepararlas para Intel
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/jr/cambios" "$RUNNER_TEMP/jr/salida"; cd "$RUNNER_TEMP/jr"
+          for i in 1 2 3; do gh release download mac-3.2.9-2 --repo "$GITHUB_REPOSITORY" -p 'Jamulus-JAMRECORD-fuentes-mac-3.2.9.zip' -p 'pruebas-mac.tgz' --clobber && break; sleep 10; done
+          echo "c58a7d7a96635263d37e9d8c07e492e68a93631ac23c07235d059ab34c97668a  Jamulus-JAMRECORD-fuentes-mac-3.2.9.zip" | shasum -a 256 -c -
+          echo "4efc2200150bdb47dbd6ee9533aee3ae97e940a3ae56c4e5f63d0a83cb639aeb  pruebas-mac.tgz" | shasum -a 256 -c -
+          unzip -q Jamulus-JAMRECORD-fuentes-mac-3.2.9.zip -d "$HOME/jr"
+          tar -xzf pruebas-mac.tgz -C cambios
+          cat > adapta.py <<'FIN_PY'
+          import sys, pathlib
+          raiz, cambios, inf = map(pathlib.Path, sys.argv[1:4])
+          def lee(p): return open(p, encoding="utf-8", newline="").read()
+          def pon(p, t): open(p, "w", encoding="utf-8", newline="").write(t)
+          def cambia(t, a, b, n=1):
+              if t.count(a) != n: sys.exit("ADAPTAR: %d coincidencias (esperaba %d): %s" % (t.count(a), n, a[:70]))
+              return t.replace(a, b)
+          # lanzador: mas margen en el primer arranque (los Mac con Intel son mas lentos)
+          p = raiz / "bridge/JAMRECORD-Launcher.sh"; t = lee(p)
+          t = cambia(t, "for i in $(seq 1 40); do\n    sleep 0.4\n    H=", "for i in $(seq 1 120); do\n    sleep 0.4\n    H=")
+          t = cambia(t, "if ! pgrep -x Jamulus >/dev/null 2>&1; then sleep 3; fi ", "for i in $(seq 1 30); do pgrep -x Jamulus >/dev/null 2>&1 && break; sleep 0.5; done ")
+          pon(p, t)
+          p = raiz / "bridge/LEEME-MAC.txt"
+          pon(p, cambia(lee(p), "JamRECORD @VERSION@ para Mac\n===========================\n", "JamRECORD @VERSION@ para Mac con procesador Intel\n================================================\nPara los Mac con Apple Silicon (M1, M2, M3, M4...) hay otro instalador.\n\n"))
+          # pruebas: las mismas que en Apple Silicon, con los nombres de la version Intel y sin Rosetta
+          p = cambios / "pruebas.sh"; t = lee(p)
+          t = cambia(t, "JAMRECORD-Mac-3_2_9-arm64.dmg", "JAMRECORD-Mac-Intel-3_2_9.dmg")
+          t = cambia(t, "pwsh-arm64/pwsh", "pwsh-x64/pwsh")
+          a = t.index("if ! arch -x86_64"); b = t.index('mkdir -p "$T/falso"'); t = t[:a] + "ROS=0\n" + t[b:]
+          t = cambia(t, "# como si viniera de internet", '''N=0; M=0
+          while IFS= read -r -d '' f; do
+            case "$(file -b "$f")" in *Mach-O*) N=$((N+1)); case " $(lipo -archs "$f") " in *" x86_64 "*) ;; *) M=$((M+1)); di "         no es para Intel: ${f#"$APPS"/}" ;; esac ;; esac
+          done < <(find "$APPS" -type f -print0)
+          if [ "$N" -gt 5 ] && [ "$M" = 0 ]; then ok "los $N programas y bibliotecas son para Intel"; else mal "$M de $N programas no son para Intel"; fi
+          I0=$(date +%s); "$APPS/Contents/Resources/pwsh-x64/pwsh" -NoProfile -NonInteractive -Command 1 >/dev/null 2>&1; di "  PowerShell, primera vez: $(( $(date +%s) - I0 )) s"
+          # como si viniera de internet''')
+          pon(p, t)
+          print("Fuentes y pruebas preparadas para Intel.")
+          FIN_PY
+          python3 adapta.py "$HOME/jr/Jamulus-JAMRECORD-fuentes-mac" cambios .
+          X="$(xcodebuild -version | head -1)"
+          case "$X" in "Xcode 16"*) ;; *) V="$(ls -d /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -1)"; if [ -n "$V" ]; then sudo xcode-select -s "$V"; fi ;; esac
+          { echo "INFORME JamRECORD para Mac Intel 3.2.9"; echo "Compilado en macOS $(sw_vers -productVersion), $(uname -m), $(xcodebuild -version | tr '\n' ' ')"; } > salida/INFORME.txt
+      - name: Instalar Qt
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/aqt"
+          "$RUNNER_TEMP/aqt/bin/pip" install -q aqtinstall
+          for v in 6.8.3 6.9.3 6.10.2 6.10.1 6.11.0; do
+            for i in 1 2; do
+              if "$RUNNER_TEMP/aqt/bin/aqt" install-qt mac desktop "$v" clang_64 -m qtmultimedia -O "$HOME/Qt" && [ -x "$HOME/Qt/$v/macos/bin/macdeployqt" ]; then
+                echo "Qt $v" | tee -a "$RUNNER_TEMP/jr/salida/INFORME.txt"
+                echo "QT_DIR=$HOME/Qt/$v/macos" >> "$GITHUB_ENV"
+                exit 0
+              fi
+              rm -rf "$HOME/Qt/$v"; sleep 5
+            done
+          done
+          echo "No se ha podido instalar Qt"; exit 1
+      - name: Compilar y empaquetar
+        shell: bash
+        env:
+          BUILD_ARCH: x86_64
+        run: |
+          set -euo pipefail
+          cd "$HOME/jr/Jamulus-JAMRECORD-fuentes-mac"
+          S="$RUNNER_TEMP/jr/salida"; MODO="optimizado para Intel"
+          if ! bash COMPILAR-TODO-MAC.command; then
+            echo "Primer intento fallido: se repite con la version generica de Opus (como en Apple Silicon)"
+            sed -i.bak -E 's/contains\(QT_ARCH, x86\) \| contains\(QT_ARCH, x86_64\)/contains(QT_ARCH, desactivado_en_mac)/g' jamulus/Jamulus.pro
+            rm -f jamulus/Jamulus.pro.bak
+            [ "$(grep -cF desactivado_en_mac jamulus/Jamulus.pro)" = 2 ]
+            bash COMPILAR-TODO-MAC.command; MODO="generico"
+          fi
+          cp SALIDA-MAC/JAMRECORD-Mac-3_2_9-x86_64.dmg "$S/JAMRECORD-Mac-Intel-3_2_9.dmg"
+          cp SALIDA-MAC/Jamulus-JAMRECORD-fuentes-mac-3_2_9.zip "$S/Jamulus-JAMRECORD-fuentes-mac-intel-3.2.9.zip"
+          echo "Compilacion terminada. Codec Opus: $MODO." >> "$S/INFORME.txt"
+      - name: Probar en macOS 15
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/jr"
+          bash cambios/pruebas.sh "$PWD/salida" "$PWD/salida/INFORME.txt"
+      - name: Publicar en Releases
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ESTADO: ${{ job.status }}
+        run: |
+          cd "$RUNNER_TEMP/jr/salida"
+          { echo; echo "Huellas SHA-256"; shasum -a 256 ./*.dmg ./*.zip 2>/dev/null || true; } >> INFORME.txt
+          { echo '```'; cat INFORME.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+          TITULO="JamRECORD para Mac Intel 3.2.9 - prueba ${GITHUB_RUN_NUMBER} (falta probar en macOS 26)"
+          if [ "$ESTADO" != "success" ]; then TITULO="JamRECORD para Mac Intel 3.2.9 - prueba ${GITHUB_RUN_NUMBER} (CON FALLOS, no usar)"; fi
+          tar -czf pruebas-mac-intel.tgz -C ../cambios .
+          gh release create "mac-intel-3.2.9-${GITHUB_RUN_NUMBER}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$TITULO" --notes-file INFORME.txt --prerelease ./*
+  probar26:
+    name: Probar en macOS 26 Intel
+    needs: compilar
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    steps:
+      - name: Probar
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          TAG="mac-intel-3.2.9-${GITHUB_RUN_NUMBER}"
+          mkdir -p "$RUNNER_TEMP/jr/cambios" "$RUNNER_TEMP/jr/salida"; cd "$RUNNER_TEMP/jr" || exit 1
+          for i in 1 2 3; do gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -D salida --clobber && break; sleep 10; done
+          tar -xzf salida/pruebas-mac-intel.tgz -C cambios
+          cp salida/INFORME.txt INFORME.txt
+          if bash cambios/pruebas.sh "$PWD/salida" "$PWD/INFORME.txt"; then BIEN=1; FRASE="TODO CORRECTO"; else BIEN=0; FRASE="CON FALLOS, no usar"; fi
+          { echo '```'; cat INFORME.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+          gh release upload "$TAG" INFORME.txt --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "JamRECORD para Mac Intel 3.2.9 - prueba ${GITHUB_RUN_NUMBER} ($FRASE)" --notes-file INFORME.txt --prerelease
+          [ "$BIEN" = 1 ]
