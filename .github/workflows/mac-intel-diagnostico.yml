@@ -1,0 +1,84 @@
+# JamRECORD para Mac Intel 3.2.9: averigua por que fallo una prueba en macOS 26. No compila nada: usa el instalador
+# ya publicado (mac-intel-3.2.9-1), mira si macOS esta esperando el permiso del microfono, lo concede como haria una
+# persona, repite todas las pruebas y anade el resultado a esa misma publicacion.
+# Este fichero no contiene contrasenas ni datos del servidor.
+name: JamRECORD para Mac Intel - comprobar macOS 26
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/mac-intel-diagnostico.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: mac-intel-diagnostico
+  cancel-in-progress: false
+jobs:
+  comprobar:
+    name: Comprobar en macOS 26 Intel
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    steps:
+      - name: Averiguar y repetir las pruebas
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: mac-intel-3.2.9-1
+        run: |
+          set +e; set -uo pipefail
+          D="$RUNNER_TEMP/jr"; mkdir -p "$D/salida" "$D/cambios" "$D/sube"; cd "$D" || exit 1
+          for _ in 1 2 3; do gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -D salida --clobber && break; sleep 10; done
+          echo "47f6d94d67373d975cade1734f9bd98be329c1418e7b212c78597885097a0394  salida/JAMRECORD-Mac-Intel-3_2_9.dmg" | shasum -a 256 -c - || exit 1
+          tar -xzf salida/pruebas-mac-intel.tgz -C cambios
+          I="$D/sube/DIAGNOSTICO.txt"; : > "$I"
+          di() { echo "$*" | tee -a "$I"; }
+          cat > responde.py <<'FIN_PY'
+          import json, socket, sys, time
+          t0 = time.time(); fin = t0 + float(sys.argv[1])
+          while time.time() < fin:
+              try:
+                  s = socket.create_connection(("127.0.0.1", 22100), 2); s.settimeout(3)
+                  s.sendall(b'{"jsonrpc":"2.0","id":1,"method":"jamulus/getMode","params":{}}\n')
+                  if s.recv(4096): print("responde a los %d s" % (time.time() - t0)); sys.exit(0)
+                  s.close()
+              except OSError: pass
+              time.sleep(1)
+          print("no responde en %d s" % (time.time() - t0)); sys.exit(1)
+          FIN_PY
+          micro() { sqlite3 "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "select client||' = '||auth_value from access where service='kTCCServiceMicrophone'" 2>&1 | sed 's/^/    /' | tee -a "$I"; }
+          avisos() { osascript -e 'tell application "System Events"' -e 'set r to ""' -e 'repeat with p in (every process whose name is in {"UserNotificationCenter","CoreServicesUIAgent","SecurityAgent","Jamulus","universalAccessAuthWarn"})' -e 'repeat with w in windows of p' -e 'set r to r & (name of p) & ": " & (name of w as text)' -e 'try' -e 'set r to r & " | botones: " & ((name of every button of w) as text)' -e 'end try' -e 'set r to r & linefeed' -e 'end repeat' -e 'end repeat' -e 'return r' -e 'end tell' 2>&1 | sed 's/^/    /' | tee -a "$I"; }
+          foto() { screencapture -x "$D/sube/pantalla-$1.png" 2>/dev/null || true; }
+          muestra() { sample Jamulus 3 -file "$D/sube/muestra-$1.txt" >/dev/null 2>&1; grep -n -m 45 -E "^ {4}[+! :|0-9]+" "$D/sube/muestra-$1.txt" | cut -c1-170 | tee -a "$I"; }
+          di "DIAGNOSTICO en macOS $(sw_vers -productVersion), $(uname -m)"
+          di "Sonido del equipo:"; system_profiler SPAudioDataType 2>/dev/null | grep -E "^ {8}|Default|Input|Output" | head -20 | tee -a "$I"
+          di "Permisos de microfono antes de empezar:"; micro
+          V="/Volumes/JamRECORD 3.2.9"; A="/Applications/JamRECORD.app"; J="$A/Contents/Resources/Jamulus-JAMRECORD/Jamulus.app"
+          hdiutil attach salida/JAMRECORD-Mac-Intel-3_2_9.dmg -nobrowse -readonly >/dev/null; rm -rf "$A"; ditto "$V/JamRECORD.app" "$A"; hdiutil detach "$V" -force >/dev/null 2>&1
+          ID="$(defaults read "$J/Contents/Info" CFBundleIdentifier)"; di "Identificador de Jamulus: $ID"
+          for p in "$(command -v pwsh || true)" /usr/local/bin/pwsh; do if [ -n "$p" ] && [ -e "$p" ]; then sudo mv "$p" "$p.apartado"; fi; done
+
+          di ""; di "1) Primer arranque, sin tocar nada"
+          open -n "$A"
+          for _ in $(seq 1 60); do pgrep -x Jamulus >/dev/null && break; sleep 1; done
+          di "  Jamulus $(python3 responde.py 40)"
+          foto 1; di "  Ventanas y avisos abiertos:"; avisos
+          di "  Que esta haciendo Jamulus:"; muestra 1
+          di "  Permisos de microfono:"; micro
+          log show --last 3m --style compact --predicate 'process == "tccd" AND eventMessage CONTAINS "Microphone"' 2>/dev/null | grep -i jamulus | tail -8 | cut -c1-260 | tee -a "$I"
+
+          di ""; di "2) Se pulsa Permitir, como haria una persona"
+          osascript -e 'tell application "System Events" to tell process "UserNotificationCenter"' -e 'repeat with w in windows' -e 'repeat with b in buttons of w' -e 'if (name of b) is in {"Allow","OK","Permitir"} then' -e 'click b' -e 'return "pulsado " & (name of b)' -e 'end if' -e 'end repeat' -e 'end repeat' -e 'return "no hay ningun aviso con Permitir"' -e 'end tell' 2>&1 | sed 's/^/    /' | tee -a "$I"
+          di "  Jamulus $(python3 responde.py 60)"
+          S=1; for s in $(seq 1 60); do if curl -s -m 2 http://127.0.0.1:22101/health | grep -qE '"jamulus"[[:space:]]*:[[:space:]]*true'; then S=0; di "  el Bridge lo ve a los $s s"; break; fi; sleep 1; done
+          [ "$S" = 0 ] || di "  el Bridge sigue sin verlo"
+          foto 2; di "  Permisos de microfono:"; micro
+          di "  Registro del Bridge:"; find "$HOME/Library/Application Support/JamRECORD Bridge" -maxdepth 1 -type f \( -name "*.log" -o -name "*.txt" \) ! -name "lanzador*" -exec tail -n 12 {} \; 2>/dev/null | cut -c1-200 | sed 's/^/    /' | tee -a "$I"
+          curl -s -m 3 -X POST -H "Content-Type: application/json" -d "{}" http://127.0.0.1:22101/shutdown >/dev/null 2>&1; sleep 1; pkill -x Jamulus; pkill -f JamRECORD-Bridge.ps1; pkill -x osascript; pkill -f JAMRECORD-Launcher.sh
+
+          di ""; di "3) Todas las pruebas otra vez, con el microfono permitido"
+          sqlite3 "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "insert or replace into access(service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values('kTCCServiceMicrophone','$ID',0,2,0,1,0,'UNUSED',0,strftime('%s','now'))" 2>&1 | tee -a "$I"
+          pkill -x tccd; sleep 2; micro
+          if bash cambios/pruebas.sh "$D/salida" "$I"; then BIEN=1; else BIEN=0; fi
+          { echo '```'; cat "$I"; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+          gh release upload "$TAG" "$D"/sube/* --repo "$GITHUB_REPOSITORY" --clobber
+          [ "$BIEN" = 1 ]
