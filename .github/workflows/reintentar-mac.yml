@@ -1,5 +1,5 @@
 # JamRECORD: relanza solo la compilacion o las pruebas de Mac cuando GitHub no ha tenido ningun Mac libre.
-# Sustituye a reintentar.yml, que ya esta apagado. Mira cada media hora. Si un trabajo de "JamRECORD para Mac" se cancelo sin llegar a empezar, lo vuelve a pedir.
+# Sustituye a reintentar.yml, que ya esta apagado. Mira en cuanto acaba cada intento y, por si acaso, cada media hora. Si un trabajo de "JamRECORD para Mac" se cancelo sin llegar a empezar, lo vuelve a pedir.
 # Si la compilacion termina bien, o falla de verdad, no insiste y se apaga.
 # Este fichero no contiene contrasenas ni datos del servidor.
 name: Reintentar Mac 2
@@ -7,6 +7,9 @@ on:
   push:
     branches: [main]
     paths: ['.github/workflows/reintentar-mac.yml']
+  workflow_run:
+    workflows: ['JamRECORD para Mac']
+    types: [completed]
   schedule:
     - cron: '13,43 * * * *'
   workflow_dispatch:
