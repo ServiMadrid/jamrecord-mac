@@ -1,7 +1,8 @@
-# JamRECORD para Mac 3.3.1 (Apple Silicon e Intel). Parte de las fuentes 3.2.9 publicadas en este mismo repositorio
-# (Releases, mac-3.2.9-2), aplica los cambios de la 3.3.1, compila en dos Mac de GitHub, prueba los instaladores y deja
-# los resultados en "Releases": mac-3.3.1-N (Apple Silicon) y mac-intel-3.3.1-N (Intel).
-# Los bloques de letras son los cambios comprimidos; quedan a la vista en los ZIP de fuentes que se publican.
+# JamRECORD para Mac 3.3.1, version para Apple Silicon (M1 o posterior). La de Intel ya esta hecha (mac-intel-3.3.1-5).
+# GitHub casi no tiene Mac con Apple Silicon libres, asi que se COMPILA en un Mac Intel, que puede fabricar programas
+# para los dos procesadores, y se deja en "Releases" (mac-3.3.1-N). Las PRUEBAS de arranque si necesitan un Mac con
+# Apple Silicon: se piden aparte, en macOS 15 y 26, y su resultado se anade a esa misma publicacion.
+# Mismas fuentes y mismos cambios que la version de Intel. Los bloques de letras son esos cambios comprimidos.
 # Este fichero no contiene contrasenas ni datos del servidor.
 name: JamRECORD para Mac
 on:
@@ -16,21 +17,15 @@ concurrency:
   cancel-in-progress: false
 jobs:
   compilar:
-    name: Compilar y probar (${{ matrix.nombre }})
-    runs-on: ${{ matrix.equipo }}
-    timeout-minutes: 150
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { nombre: Apple Silicon, equipo: macos-15, arq: arm64, pub: mac, sal: JAMRECORD-Mac-3_3_1-arm64.dmg, fue: Jamulus-JAMRECORD-fuentes-mac-3.3.1.zip }
-          - { nombre: Intel, equipo: macos-15-intel, arq: x86_64, pub: mac-intel, sal: JAMRECORD-Mac-Intel-3_3_1.dmg, fue: Jamulus-JAMRECORD-fuentes-mac-intel-3.3.1.zip }
+    name: Compilar (Apple Silicon, en un Mac Intel)
+    runs-on: macos-15-intel
+    timeout-minutes: 120
     env:
-      ARQ: ${{ matrix.arq }}
-      NOMBRE: ${{ matrix.nombre }}
-      PUB: ${{ matrix.pub }}
-      SAL: ${{ matrix.sal }}
-      FUE: ${{ matrix.fue }}
+      ARQ: arm64
+      NOMBRE: Apple Silicon
+      PUB: mac
+      SAL: JAMRECORD-Mac-3_3_1-arm64.dmg
+      FUE: Jamulus-JAMRECORD-fuentes-mac-3.3.1.zip
     steps:
       - name: Cambios de la 3.3.1 (1 de 2)
         shell: bash
@@ -330,7 +325,7 @@ jobs:
       - name: Compilar y empaquetar
         shell: bash
         env:
-          BUILD_ARCH: ${{ matrix.arq }}
+          BUILD_ARCH: arm64
         run: |
           set -euo pipefail
           cd "$HOME/jr/Jamulus-JAMRECORD-fuentes-mac"
@@ -339,11 +334,42 @@ jobs:
           cp "SALIDA-MAC/JAMRECORD-Mac-3_3_1-$ARQ.dmg" "$S/$SAL"
           cp SALIDA-MAC/Jamulus-JAMRECORD-fuentes-mac-3_3_1.zip "$S/$FUE"
           echo "Compilacion terminada." >> "$S/INFORME.txt"
-      - name: Probar en macOS 15
+      - name: Revisar el instalador sin abrirlo
         shell: bash
         run: |
-          cd "$RUNNER_TEMP/jr"
-          bash cambios/pruebas.sh "$PWD/salida" "$PWD/salida/INFORME.txt" "$ARQ"
+          set +e; set -u   # se revisa todo aunque algo falle; el resultado se decide al final
+          cd "$RUNNER_TEMP/jr"; INF="$PWD/salida/INFORME.txt"; MAL=0
+          di() { echo "$*" | tee -a "$INF"; }
+          ok() { di "  OK     $*"; }
+          mal() { di "  FALLO  $*"; MAL=1; }
+          di ""; di "REVISION sin abrirlo, en un Mac Intel (este equipo no puede abrir programas de Apple Silicon)"
+          mkdir -p vol; hdiutil attach "salida/$SAL" -nobrowse -readonly -mountpoint "$PWD/vol" >/dev/null || { mal "no se abre el .dmg"; exit 1; }
+          APP="$PWD/vol/JamRECORD.app"; RES="$APP/Contents/Resources"; JAPP="$RES/Jamulus-JAMRECORD/Jamulus.app"; J="$JAPP/Contents/MacOS/Jamulus"
+          V="$(defaults read "$APP/Contents/Info" CFBundleShortVersionString)"; if [ "$V" = 3.3.1 ]; then ok "version $V"; else mal "version $V"; fi
+          for x in "$APP" "$JAPP"; do if codesign --verify --strict "$x" 2>/dev/null; then ok "firma correcta (ad hoc): $(basename "$x")"; else mal "firma de $(basename "$x"): $(codesign --verify --strict "$x" 2>&1 | head -2)"; fi; done
+          MIN="$(otool -arch arm64 -l "$J" | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}')"
+          if [ "$(lipo -archs "$J")" = arm64 ]; then ok "Jamulus para arm64, macOS minimo $MIN"; else mal "Jamulus es para $(lipo -archs "$J")"; fi
+          if otool -L "$J" | grep -E "/Users/|/opt/homebrew|/usr/local"; then mal "Jamulus depende de bibliotecas de este equipo"; else ok "Jamulus lleva dentro todas sus bibliotecas"; fi
+          # un Mac con Apple Silicon se niega a abrir cualquier programa o biblioteca sin firma o con la firma rota
+          N=0; M=0; S=0; W=0
+          while IFS= read -r -d '' f; do
+            case "$(file -b "$f")" in
+              *Mach-O*) N=$((N+1))
+                case " $(lipo -archs "$f") " in *" arm64 "*) ;; *) M=$((M+1)); di "         no es para arm64: ${f#"$APP"/}" ;; esac
+                if ! codesign --verify --architecture arm64 "$f" 2>/dev/null; then
+                  # los de PowerShell vienen firmados por Microsoft y son los mismos de la 3.2.9: solo se anotan
+                  case "$f" in */pwsh-arm64/*) W=$((W+1)) ;; *) S=$((S+1)); di "         sin firma valida: ${f#"$APP"/}" ;; esac
+                fi ;;
+            esac
+          done < <(find "$APP" -type f -print0)
+          if [ "$N" -gt 5 ] && [ "$M" = 0 ]; then ok "los $N programas y bibliotecas son para arm64"; else mal "$M de $N programas no son para arm64"; fi
+          if [ "$S" = 0 ]; then ok "firma valida en todos los nuestros (de PowerShell, sin comprobar: $W)"; else mal "$S de $N sin firma valida"; fi
+          P="$RES/pwsh-arm64/pwsh"; if [ -x "$P" ] && [ "$(lipo -archs "$P")" = arm64 ]; then ok "PowerShell para arm64 incluido"; else mal "PowerShell no es el esperado"; fi
+          H="$(shasum -a 256 "$RES/JamRECORD-Bridge.ps1" | cut -d' ' -f1)"; di "         huella del Bridge: $H"
+          if [ "$H" = "dee7834ee97ef266571093e1713ba8a74de9c427ea3e1d733e0ca1071fdac40c" ]; then ok "el Bridge es el mismo que el de la version Intel"; else mal "el Bridge no es el mismo que el de la version Intel"; fi
+          hdiutil detach "$PWD/vol" -force >/dev/null 2>&1
+          di ""
+          if [ "$MAL" = 0 ]; then di "RESULTADO de la revision: TODO CORRECTO"; else di "RESULTADO de la revision: HAY FALLOS"; exit 1; fi
       - name: Publicar en Releases
         if: always()
         shell: bash
@@ -354,35 +380,47 @@ jobs:
           cd "$RUNNER_TEMP/jr/salida"
           { echo; echo "Huellas SHA-256"; shasum -a 256 ./*.dmg ./*.zip 2>/dev/null || true; } >> INFORME.txt
           { echo '```'; cat INFORME.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
-          FRASE="TODO CORRECTO en macOS 15"
-          if [ "$ARQ" = arm64 ]; then FRASE="falta probar en macOS 26"; fi
+          FRASE="compilada; falta abrirla en un Mac con Apple Silicon"
           if [ "$ESTADO" != "success" ]; then FRASE="CON FALLOS, no usar"; fi
           if [ -f ../cambios.tgz ]; then cp ../cambios.tgz pruebas-mac.tgz; fi
           gh release create "$PUB-3.3.1-${GITHUB_RUN_NUMBER}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "JamRECORD para Mac $NOMBRE 3.3.1 - prueba ${GITHUB_RUN_NUMBER} ($FRASE)" --notes-file INFORME.txt --prerelease ./*
-  probar26:
-    name: Probar en macOS 26 (Apple Silicon)
+  probar:
+    name: Probar en macOS ${{ matrix.v }} (Apple Silicon)
     needs: compilar
-    if: ${{ !cancelled() }}
-    runs-on: macos-26
+    runs-on: macos-${{ matrix.v }}
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        v: [15, 26]
     steps:
       - name: Probar
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          MV: ${{ matrix.v }}
         run: |
           set -uo pipefail
           TAG="mac-3.3.1-${GITHUB_RUN_NUMBER}"
-          mkdir -p "$RUNNER_TEMP/jr/cambios" "$RUNNER_TEMP/jr/salida"; cd "$RUNNER_TEMP/jr" || exit 1
+          mkdir -p "$RUNNER_TEMP/jr/cambios" "$RUNNER_TEMP/jr/salida" "$RUNNER_TEMP/jr/pr"; cd "$RUNNER_TEMP/jr" || exit 1
           for i in 1 2 3; do gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -D salida --clobber && break; sleep 10; done
           if [ ! -f salida/JAMRECORD-Mac-3_3_1-arm64.dmg ]; then echo "No hay instalador que probar"; exit 1; fi
           tar -xzf salida/pruebas-mac.tgz -C cambios
-          cp salida/INFORME.txt INFORME.txt
-          if grep -q "HAY FALLOS" INFORME.txt; then ANTES=1; else ANTES=0; fi
-          if bash cambios/pruebas.sh "$PWD/salida" "$PWD/INFORME.txt" arm64 && [ "$ANTES" = 0 ]; then BIEN=1; FRASE="TODO CORRECTO"; else BIEN=0; FRASE="CON FALLOS, no usar"; fi
-          { echo '```'; cat INFORME.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
-          gh release upload "$TAG" INFORME.txt --repo "$GITHUB_REPOSITORY" --clobber
-          for f in salida/ventana-carpeta-*-macos26.png; do if [ -f "$f" ]; then gh release upload "$TAG" "$f" --repo "$GITHUB_REPOSITORY" --clobber; fi; done
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "JamRECORD para Mac Apple Silicon 3.3.1 - prueba ${GITHUB_RUN_NUMBER} ($FRASE)" --notes-file INFORME.txt --prerelease
+          P="PRUEBA-macos$MV.txt"; : > "$P"
+          if bash cambios/pruebas.sh "$PWD/salida" "$PWD/$P" arm64; then BIEN=1; else BIEN=0; fi
+          { echo '```'; cat "$P"; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+          gh release upload "$TAG" "$P" --repo "$GITHUB_REPOSITORY" --clobber
+          for f in salida/ventana-carpeta-*-macos"$MV".png; do if [ -f "$f" ]; then gh release upload "$TAG" "$f" --repo "$GITHUB_REPOSITORY" --clobber; fi; done
+          # las dos pruebas pueden acabar en cualquier orden: el titulo sale de los resultados que haya
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p 'PRUEBA-macos*.txt' -D pr --clobber; cp "$P" pr/
+          B=""; F=""; cp salida/INFORME.txt NOTAS.txt
+          for v in 15 26; do
+            if [ -f "pr/PRUEBA-macos$v.txt" ]; then
+              cat "pr/PRUEBA-macos$v.txt" >> NOTAS.txt
+              if grep -q "^RESULTADO.*TODO CORRECTO" "pr/PRUEBA-macos$v.txt"; then B="$B $v"; else F="$F $v"; fi
+            fi
+          done
+          if [ -n "$F" ]; then FRASE="CON FALLOS en macOS$F, no usar"; elif [ "$B" = " 15 26" ]; then FRASE="TODO CORRECTO en macOS 15 y 26"; else FRASE="TODO CORRECTO en macOS$B; falta el otro"; fi
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "JamRECORD para Mac Apple Silicon 3.3.1 - prueba ${GITHUB_RUN_NUMBER} ($FRASE)" --notes-file NOTAS.txt --prerelease
           [ "$BIEN" = 1 ]

@@ -1,0 +1,59 @@
+# JamRECORD: relanza solo la compilacion o las pruebas de Mac cuando GitHub no ha tenido ningun Mac libre.
+# Sustituye a reintentar.yml, que ya esta apagado. Mira cada media hora. Si un trabajo de "JamRECORD para Mac" se cancelo sin llegar a empezar, lo vuelve a pedir.
+# Si la compilacion termina bien, o falla de verdad, no insiste y se apaga.
+# Este fichero no contiene contrasenas ni datos del servidor.
+name: Reintentar Mac 2
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/reintentar-mac.yml']
+  schedule:
+    - cron: '13,43 * * * *'
+  workflow_dispatch:
+permissions:
+  actions: write
+  contents: read
+concurrency:
+  group: reintentar-mac
+  cancel-in-progress: false
+jobs:
+  mirar:
+    name: Mirar y relanzar si hace falta
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Mirar
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > "$RUNNER_TEMP/mira.py" <<'FIN_PY'
+          import json, os, subprocess, sys
+          REPO = "repos/" + os.environ["GITHUB_REPOSITORY"] + "/actions/"
+          def gh(ruta, *mas):
+              r = subprocess.run(["gh", "api", REPO + ruta, *mas], capture_output=True, text=True)
+              if r.returncode: sys.exit("GitHub no contesta bien: " + (r.stderr or r.stdout)[:400])
+              return json.loads(r.stdout) if r.stdout.strip() else {}
+          def di(t):
+              print(t)
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f: f.write(t + "\n\n")
+          def apaga():
+              gh("workflows/reintentar-mac.yml/disable", "-X", "PUT")
+          L = gh("workflows/mac.yml/runs?per_page=1&branch=main")["workflow_runs"]
+          if not L: di("No hay ninguna compilacion."); sys.exit()
+          r = L[0]; n = r["run_attempt"]; cual = "Compilacion %d, intento %d: " % (r["run_number"], n)
+          if r["status"] != "completed": di(cual + "sigue en marcha o en cola. No hago nada."); sys.exit()
+          if r["conclusion"] == "success": di(cual + "TERMINADA BIEN. Me apago."); apaga(); sys.exit()
+          J = gh("runs/%d/jobs?filter=latest&per_page=50" % r["id"])["jobs"]
+          mal = [j for j in J if j["conclusion"] in ("failure", "cancelled", "timed_out", "startup_failure")]
+          sin = [j for j in mal if not j.get("steps") and not j.get("runner_name")]        # no llegaron a empezar
+          comp = [j for j in sin if j["name"].startswith("Compilar")]
+          de_verdad = [j for j in mal if j not in sin and not (comp and j["name"].startswith("Probar"))]
+          pedir = comp or sin
+          if not pedir: di(cual + "fallo de verdad en: " + ", ".join(j["name"] for j in mal) + ". No insisto y me apago."); apaga(); sys.exit()
+          if n >= 48: di(cual + "demasiados intentos (GitHub permite 50). Me apago."); apaga(); sys.exit()
+          if de_verdad or len(pedir) == 1: gh("jobs/%d/rerun" % pedir[0]["id"], "-X", "POST")
+          else: gh("runs/%d/rerun-failed-jobs" % r["id"], "-X", "POST")
+          di(cual + "GitHub no tuvo Mac libre para: " + ", ".join(j["name"] for j in pedir) + ". Relanzado.")
+          FIN_PY
+          python3 "$RUNNER_TEMP/mira.py"
