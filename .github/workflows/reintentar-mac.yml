@@ -1,5 +1,6 @@
 # JamRECORD: relanza solo la compilacion o las pruebas de Mac cuando GitHub no ha tenido ningun Mac libre.
 # Sustituye a reintentar.yml, que ya esta apagado. Mira en cuanto acaba cada intento y, por si acaso, cada media hora. Si un trabajo de "JamRECORD para Mac" se cancelo sin llegar a empezar, lo vuelve a pedir.
+# GitHub admite 50 intentos por compilacion: al llegar a 48 empieza una compilacion nueva y sigue (hasta la numero 14).
 # Si la compilacion termina bien, o falla de verdad, no insiste y se apaga.
 # Este fichero no contiene contrasenas ni datos del servidor.
 name: Reintentar Mac 2
@@ -31,7 +32,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > "$RUNNER_TEMP/mira.py" <<'FIN_PY'
-          import json, os, subprocess, sys
+          import json, os, subprocess, sys, time
           REPO = "repos/" + os.environ["GITHUB_REPOSITORY"] + "/actions/"
           def gh(ruta, *mas):
               r = subprocess.run(["gh", "api", REPO + ruta, *mas], capture_output=True, text=True)
@@ -54,7 +55,10 @@ jobs:
           de_verdad = [j for j in mal if j not in sin and not (comp and j["name"].startswith("Probar"))]
           pedir = comp or sin
           if not pedir: di(cual + "fallo de verdad en: " + ", ".join(j["name"] for j in mal) + ". No insisto y me apago."); apaga(); sys.exit()
-          if n >= 48: di(cual + "demasiados intentos (GitHub permite 50). Me apago."); apaga(); sys.exit()
+          if n >= 48 and comp and r["run_number"] < 14:
+              gh("workflows/mac.yml/dispatches", "-X", "POST", "-f", "ref=main"); time.sleep(int(os.environ.get("ESPERA", "30")))
+              di(cual + "se acaban los intentos que permite GitHub. Empiezo una compilacion nueva."); sys.exit()
+          if n >= 48: di(cual + "demasiados intentos. Me apago."); apaga(); sys.exit()
           if de_verdad or len(pedir) == 1: gh("jobs/%d/rerun" % pedir[0]["id"], "-X", "POST")
           else: gh("runs/%d/rerun-failed-jobs" % r["id"], "-X", "POST")
           di(cual + "GitHub no tuvo Mac libre para: " + ", ".join(j["name"] for j in pedir) + ". Relanzado.")
