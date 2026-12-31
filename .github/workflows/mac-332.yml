@@ -1,0 +1,312 @@
+# JamRECORD para Mac 3.3.2, para Apple Silicon y para Intel.
+# Novedades: un solo icono en el Dock, con su punto cuando esta abierto, y la web puede abrir JamRECORD ("jamrecord:").
+# Las dos se compilan en un Mac Intel, que GitHub tiene libres mas a menudo. La de Intel se prueba alli mismo; la de
+# Apple Silicon, aparte, en macOS 15 y 26. Resultados en "Releases": mac-intel-3.3.2-N y mac-3.3.2-N.
+# Parte de las fuentes de la 3.3.1 (mac-3.3.1-7). El bloque de letras son los cambios, comprimidos.
+# Este fichero no contiene contrasenas ni datos del servidor.
+name: JamRECORD para Mac 3.3.2
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/mac-332.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: mac-332
+  cancel-in-progress: false
+jobs:
+  compilar:
+    name: Compilar (${{ matrix.nombre }})
+    runs-on: macos-15-intel
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { nombre: Apple Silicon, arq: arm64, pub: mac, sal: JAMRECORD-Mac-3_3_2-arm64.dmg, fue: Jamulus-JAMRECORD-fuentes-mac-3.3.2.zip }
+          - { nombre: Intel, arq: x86_64, pub: mac-intel, sal: JAMRECORD-Mac-Intel-3_3_2.dmg, fue: Jamulus-JAMRECORD-fuentes-mac-intel-3.3.2.zip }
+    env:
+      ARQ: ${{ matrix.arq }}
+      NOMBRE: ${{ matrix.nombre }}
+      PUB: ${{ matrix.pub }}
+      SAL: ${{ matrix.sal }}
+      FUE: ${{ matrix.fue }}
+    steps:
+      - name: Cambios de la 3.3.2
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/jr/cambios" "$RUNNER_TEMP/jr/salida"
+          cat > "$RUNNER_TEMP/jr/c.txt" <<'FIN_B64'
+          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
+          oAAA
+          FIN_B64
+      - name: Bajar las fuentes 3.3.1 y aplicar los cambios
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/jr"
+          cat c.txt | tr -d ' \n' | base64 --decode > cambios.tgz
+          echo "bbd31697ee48e0c86fd5fe96bc0d44e4487e697b85791101ebfc82ec9ba68c6f  cambios.tgz" | shasum -a 256 -c -
+          tar -xzf cambios.tgz -C cambios
+          for i in 1 2 3; do gh release download mac-3.3.1-7 --repo "$GITHUB_REPOSITORY" -p 'Jamulus-JAMRECORD-fuentes-mac-3.3.1.zip' -O f.zip --clobber && break; sleep 10; done
+          echo "d1e5533c453707c66f3a534d0c048f4cf1d54df4309cdfcef3e98b43d22eeb62  f.zip" | shasum -a 256 -c -
+          unzip -q f.zip -d "$HOME/jr"
+          python3 cambios/parche.py "$HOME/jr/Jamulus-JAMRECORD-fuentes-mac" "$ARQ"
+          case "$(xcodebuild -version | head -1)" in "Xcode 16"*) ;; *) V="$(ls -d /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -1)"; if [ -n "$V" ]; then sudo xcode-select -s "$V"; fi ;; esac
+          { echo "INFORME JamRECORD para Mac 3.3.2 ($NOMBRE)"; echo "Compilado en macOS $(sw_vers -productVersion), $(uname -m), $(xcodebuild -version | tr '\n' ' ')"; } > salida/INFORME.txt
+      - name: Instalar Qt
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/aqt"
+          "$RUNNER_TEMP/aqt/bin/pip" install -q aqtinstall
+          for v in 6.8.3 6.9.3 6.10.2 6.10.1 6.11.0; do
+            for i in 1 2; do
+              if "$RUNNER_TEMP/aqt/bin/aqt" install-qt mac desktop "$v" clang_64 -m qtmultimedia -O "$HOME/Qt" && [ -x "$HOME/Qt/$v/macos/bin/macdeployqt" ]; then
+                echo "Qt $v" | tee -a "$RUNNER_TEMP/jr/salida/INFORME.txt"
+                echo "QT_DIR=$HOME/Qt/$v/macos" >> "$GITHUB_ENV"
+                exit 0
+              fi
+              rm -rf "$HOME/Qt/$v"; sleep 5
+            done
+          done
+          echo "No se ha podido instalar Qt"; exit 1
+      - name: Compilar y empaquetar
+        shell: bash
+        env:
+          BUILD_ARCH: ${{ matrix.arq }}
+        run: |
+          set -euo pipefail
+          cd "$HOME/jr/Jamulus-JAMRECORD-fuentes-mac"
+          S="$RUNNER_TEMP/jr/salida"
+          bash COMPILAR-TODO-MAC.command
+          cp "SALIDA-MAC/JAMRECORD-Mac-3_3_2-$ARQ.dmg" "$S/$SAL"
+          cp SALIDA-MAC/Jamulus-JAMRECORD-fuentes-mac-3_3_2.zip "$S/$FUE"
+          echo "Compilacion terminada." >> "$S/INFORME.txt"
+      - name: Revisar el instalador sin abrirlo
+        shell: bash
+        run: |
+          set +e; set -u   # se revisa todo aunque algo falle; el resultado se decide al final
+          cd "$RUNNER_TEMP/jr"; INF="$PWD/salida/INFORME.txt"; MAL=0
+          di() { echo "$*" | tee -a "$INF"; }
+          ok() { di "  OK     $*"; }
+          mal() { di "  FALLO  $*"; MAL=1; }
+          di ""; di "REVISION sin abrirlo ($NOMBRE)"
+          mkdir -p vol; hdiutil attach "salida/$SAL" -nobrowse -readonly -mountpoint "$PWD/vol" >/dev/null || { mal "no se abre el .dmg"; exit 1; }
+          APP="$PWD/vol/JamRECORD.app"; RES="$APP/Contents/Resources"; J="$APP/Contents/MacOS/Jamulus"
+          V="$(defaults read "$APP/Contents/Info" CFBundleShortVersionString)"; if [ "$V" = 3.3.2 ]; then ok "version $V"; else mal "version $V"; fi
+          if codesign --verify --strict "$APP" 2>/dev/null; then ok "firma correcta (ad hoc)"; else mal "firma: $(codesign --verify --strict "$APP" 2>&1 | head -2)"; fi
+          PLI="$APP/Contents/Info.plist"; plutil -lint "$PLI" >/dev/null || mal "Info.plist no vale"
+          leer() { local v; if v="$(/usr/libexec/PlistBuddy -c "Print :$1" "$PLI" 2>/dev/null)"; then echo "$v"; fi; }
+          if [ "$(leer CFBundleExecutable)" = Jamulus ] && [ "$(leer CFBundleIdentifier)" = com.jamrecord.app ] && [ -z "$(leer LSUIElement)" ]; then ok "JamRECORD es una aplicacion normal, con su icono en el Dock"; else mal "Info.plist: $(leer CFBundleExecutable) $(leer CFBundleIdentifier) $(leer LSUIElement)"; fi
+          if [ "$(leer CFBundleURLTypes:0:CFBundleURLSchemes:0)" = jamrecord ]; then ok "abre las direcciones jamrecord:"; else mal "no declara la direccion jamrecord:"; fi
+          if [ -n "$(leer NSMicrophoneUsageDescription)" ]; then ok "texto del permiso de microfono"; else mal "falta el texto del permiso de microfono"; fi
+          if find "$APP" -mindepth 1 -name "*.app" | grep -q .; then mal "queda otra app dentro"; else ok "no hay otra app dentro"; fi
+          MIN="$(otool -arch "$ARQ" -l "$J" | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}')"
+          if [ "$(lipo -archs "$J")" = "$ARQ" ]; then ok "Jamulus para $ARQ, macOS minimo $MIN"; else mal "Jamulus es para $(lipo -archs "$J")"; fi
+          if otool -L "$J" | tail -n +2 | grep -E "/Users/|/opt/homebrew|/usr/local"; then mal "Jamulus depende de bibliotecas de este equipo"; else ok "Jamulus lleva dentro todas sus bibliotecas"; fi
+          # un Mac con Apple Silicon se niega a abrir cualquier programa o biblioteca sin firma o con la firma rota
+          N=0; M=0; S=0; W=0
+          while IFS= read -r -d '' f; do
+            case "$(file -b "$f")" in
+              *Mach-O*) N=$((N+1))
+                case " $(lipo -archs "$f") " in *" $ARQ "*) ;; *) M=$((M+1)); di "         no es para $ARQ: ${f#"$APP"/}" ;; esac
+                if ! codesign --verify --architecture "$ARQ" "$f" 2>/dev/null; then
+                  # los de PowerShell vienen firmados por Microsoft y son los mismos de la 3.2.9: solo se anotan
+                  case "$f" in */pwsh-*/*) W=$((W+1)) ;; *) S=$((S+1)); di "         sin firma valida: ${f#"$APP"/}" ;; esac
+                fi ;;
+            esac
+          done < <(find "$APP" -type f -print0)
+          if [ "$N" -gt 5 ] && [ "$M" = 0 ]; then ok "los $N programas y bibliotecas son para $ARQ"; else mal "$M de $N programas no son para $ARQ"; fi
+          if [ "$S" = 0 ]; then ok "firma valida en todos los nuestros (de PowerShell, sin comprobar: $W)"; else mal "$S de $N sin firma valida"; fi
+          PWA=x64; [ "$ARQ" = arm64 ] && PWA=arm64
+          P="$RES/pwsh-$PWA/pwsh"; if [ -x "$P" ] && [ "$(lipo -archs "$P")" = "$ARQ" ]; then ok "PowerShell para $ARQ incluido"; else mal "PowerShell no es el esperado"; fi
+          H="$(shasum -a 256 "$RES/JamRECORD-Bridge.ps1" | cut -d' ' -f1)"; di "         huella del Bridge: $H"
+          if [ "$H" = "1779819539980fc3a6aef576c908b2b21f725b6fe476845656c99728be7543af" ]; then ok "el Bridge es el esperado"; else mal "el Bridge no es el esperado"; fi
+          hdiutil detach "$PWD/vol" -force >/dev/null 2>&1
+          di ""
+          if [ "$MAL" = 0 ]; then di "RESULTADO de la revision: TODO CORRECTO"; else di "RESULTADO de la revision: HAY FALLOS"; exit 1; fi
+      - name: Probar la de Intel en este mismo Mac
+        if: matrix.arq == 'x86_64'
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/jr"
+          bash cambios/pruebas.sh "$PWD/salida" "$PWD/salida/INFORME.txt" x86_64
+      - name: Publicar en Releases
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ESTADO: ${{ job.status }}
+        run: |
+          cd "$RUNNER_TEMP/jr/salida"
+          { echo; echo "Huellas SHA-256"; shasum -a 256 ./*.dmg ./*.zip 2>/dev/null || true; } >> INFORME.txt
+          { echo '```'; cat INFORME.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+          FRASE="compilada; falta abrirla en un Mac con Apple Silicon"
+          if [ "$ARQ" = x86_64 ]; then FRASE="TODO CORRECTO en macOS 15"; fi
+          if [ "$ESTADO" != "success" ]; then FRASE="CON FALLOS, no usar"; fi
+          if [ -f ../cambios.tgz ]; then cp ../cambios.tgz pruebas-mac.tgz; fi
+          gh release create "$PUB-3.3.2-${GITHUB_RUN_NUMBER}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "JamRECORD para Mac $NOMBRE 3.3.2 - prueba ${GITHUB_RUN_NUMBER} ($FRASE)" --notes-file INFORME.txt --prerelease ./*
+  probar:
+    name: Probar en macOS ${{ matrix.v }} (Apple Silicon)
+    needs: compilar
+    runs-on: macos-${{ matrix.v }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        v: [15, 26]
+    steps:
+      - name: Probar
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MV: ${{ matrix.v }}
+        run: |
+          set -uo pipefail
+          TAG="mac-3.3.2-${GITHUB_RUN_NUMBER}"
+          mkdir -p "$RUNNER_TEMP/jr/cambios" "$RUNNER_TEMP/jr/salida" "$RUNNER_TEMP/jr/pr"; cd "$RUNNER_TEMP/jr" || exit 1
+          for i in 1 2 3; do gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -D salida --clobber && break; sleep 10; done
+          if [ ! -f salida/JAMRECORD-Mac-3_3_2-arm64.dmg ]; then echo "No hay instalador que probar"; exit 1; fi
+          tar -xzf salida/pruebas-mac.tgz -C cambios
+          P="PRUEBA-macos$MV.txt"; : > "$P"
+          if bash cambios/pruebas.sh "$PWD/salida" "$PWD/$P" arm64; then BIEN=1; else BIEN=0; fi
+          { echo '```'; cat "$P"; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+          gh release upload "$TAG" "$P" --repo "$GITHUB_REPOSITORY" --clobber
+          for f in salida/ventana-carpeta-*-macos"$MV".png salida/dock-*-macos"$MV".png; do if [ -f "$f" ]; then gh release upload "$TAG" "$f" --repo "$GITHUB_REPOSITORY" --clobber; fi; done
+          # las dos pruebas pueden acabar en cualquier orden: el titulo sale de los resultados que haya
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p 'PRUEBA-macos*.txt' -D pr --clobber; cp "$P" pr/
+          B=""; F=""; cp salida/INFORME.txt NOTAS.txt
+          for v in 15 26; do
+            if [ -f "pr/PRUEBA-macos$v.txt" ]; then
+              cat "pr/PRUEBA-macos$v.txt" >> NOTAS.txt
+              if grep -q "^RESULTADO.*TODO CORRECTO" "pr/PRUEBA-macos$v.txt"; then B="$B $v"; else F="$F $v"; fi
+            fi
+          done
+          if [ -n "$F" ]; then FRASE="CON FALLOS en macOS$F, no usar"; elif [ "$B" = " 15 26" ]; then FRASE="TODO CORRECTO en macOS 15 y 26"; else FRASE="TODO CORRECTO en macOS$B; falta el otro"; fi
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "JamRECORD para Mac Apple Silicon 3.3.2 - prueba ${GITHUB_RUN_NUMBER} ($FRASE)" --notes-file NOTAS.txt --prerelease
+          [ "$BIEN" = 1 ]
